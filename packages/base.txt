@@ -1,0 +1,60 @@
+# Shell tools
+fish
+eza
+zoxide
+direnv
+starship
+fastfetch
+btop
+fd
+fzf
+bat
+ripgrep
+jq
+lazygit
+curl
+trash-cli
+
+# Media / files
+ffmpeg
+7zip
+imagemagick
+gvfs
+udiskie
+udisks2
+
+# Theming
+adw-gtk-theme
+papirus-icon-theme
+qt6ct
+nwg-look
+
+# Session
+gnome-keyring
+polkit-gnome
+networkmanager
+bluez
+bluez-utils
+xdg-user-dirs
+libnotify
+
+# Audio
+pipewire
+pipewire-pulse
+pipewire-audio
+pipewire-alsa
+pipewire-jack
+wireplumber
+pavucontrol
+playerctl
+
+# Clipboard / screenshots
+wl-clipboard
+cliphist
+grim
+slurp
+
+# Fonts
+noto-fonts
+noto-fonts-cjk
+noto-fonts-emoji

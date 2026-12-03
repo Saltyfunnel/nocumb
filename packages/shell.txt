@@ -1,0 +1,18 @@
+# Compositor, shell, portals, terminal
+# The AUR package "umbriel" is a placeholder; the real one is umbriel-git.
+umbriel-git
+xwayland-satellite      # X11 app support (Steam needs it)
+xdg-desktop-portal
+xdg-desktop-portal-gtk
+xdg-desktop-portal-wlr  # screen capture (untested with Umbriel)
+kitty
+ttf-jetbrains-mono-nerd
+
+# Noctalia shell + file manager
+noctalia-git
+luciole-git
+brightnessctl
+ddcutil
+lm_sensors
+power-profiles-daemon
+swappy

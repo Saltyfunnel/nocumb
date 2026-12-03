@@ -1,0 +1,10 @@
+mpv
+imv
+qbittorrent
+zed
+firefox
+steam
+gnome-disk-utility
+ntfs-3g
+dosfstools
+localsend-bin
