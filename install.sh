@@ -5,11 +5,10 @@
 # Packages live in packages/*.txt, configs in config/ and system/.
 #
 # Options (environment variables):
-#   REVIEW=1        let yay prompt instead of --noconfirm
-#   GPU=amd|nvidia|intel|none   override GPU detection
-#   FORCE_CONFIG=1  back up existing configs (.bak) and overwrite them
-#   GREETER=1       also install and enable the greetd + cage Noctalia greeter
-#                   (off by default: it failed on first boot, use a TTY login first)
+#   REVIEW=1                    let pacman/yay prompt instead of --noconfirm
+#   GPU=amd|nvidia|intel|none   override GPU detection (auto-detected by default)
+#   FORCE_CONFIG=1              back up existing configs (.bak) and overwrite them
+#   GREETER=1                   install and enable greetd + cage Noctalia greeter (default: 1)
 
 set -euo pipefail
 
@@ -21,6 +20,7 @@ fi
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="$HOME/.cache/noctalia-install"
 XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+GREETER="${GREETER:-1}"
 mkdir -p "$BUILD_DIR"
 
 CONFIRM="--noconfirm"
@@ -29,6 +29,7 @@ CONFIRM="--noconfirm"
 # --- helpers ---
 
 install_pacman() {
+    [[ $# -eq 0 ]] && return 0
     sudo pacman -S --needed $CONFIRM "$@"
 }
 
@@ -39,13 +40,17 @@ install_aur() {
 
 # Read a package list: one package per line, '#' starts a comment.
 read_list() {
-    sed 's/#.*//; s/[[:space:]]*$//' "$1" | grep -v '^$' || true
+    local file="$1"
+    [[ -f "$file" ]] || return 0
+    sed 's/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//' "$file" | grep -v '^$' || true
 }
 
-# Install packages from a list: official repo packages via pacman, AUR/source via yay.
+# Install packages from a list: official repo packages via pacman, AUR via yay.
 install_list() {
+    local file="$1"
+    [[ -f "$file" ]] || return 0
     local pkgs repo_pkgs=() aur_pkgs=() pkg
-    mapfile -t pkgs < <(read_list "$1")
+    mapfile -t pkgs < <(read_list "$file")
     [[ ${#pkgs[@]} -eq 0 ]] && return 0
 
     for pkg in "${pkgs[@]}"; do
@@ -56,8 +61,8 @@ install_list() {
         fi
     done
 
-    [[ ${#repo_pkgs[@]} -gt 0 ]] && install_pacman "${repo_pkgs[@]}"
-    [[ ${#aur_pkgs[@]} -gt 0 ]] && install_aur "${aur_pkgs[@]}"
+    install_pacman "${repo_pkgs[@]}"
+    install_aur "${aur_pkgs[@]}"
 }
 
 # Copy a file, never clobbering an existing different one unless FORCE_CONFIG=1.
@@ -86,10 +91,10 @@ grep -q '^ILoveCandy' /etc/pacman.conf || sudo sed -i '/^\[options\]/a ILoveCand
 sudo sed -i '/^#\[multilib\]/,/^#Include/ s/^#//' /etc/pacman.conf
 
 echo "==> Full system update"
-sudo pacman -Syu --noconfirm
+sudo pacman -Syu $CONFIRM
 
-echo "==> Base build tools"
-sudo pacman -S --needed --noconfirm base-devel git go pciutils
+echo "==> Base build tools + keyring"
+install_pacman base-devel git go pciutils gnome-keyring libsecret
 
 if ! command -v yay &>/dev/null; then
     echo "==> Bootstrapping yay from source"
@@ -98,7 +103,7 @@ if ! command -v yay &>/dev/null; then
     (cd "$BUILD_DIR/yay" && makepkg -si --noconfirm)
 fi
 
-# --- 1. GPU detection ---
+# --- 1. GPU detection (GPU-agnostic with manual override) ---
 
 detect_gpu() {
     local info
@@ -138,23 +143,49 @@ install_list "$REPO_DIR/packages/apps.txt"
 # --- 3. Configs ---
 
 echo "==> Deploying configs from config/"
-while IFS= read -r -d '' f; do
-    rel="${f#"$REPO_DIR/config/"}"
-    deploy "$f" "$XDG_CONFIG_HOME/$rel"
-done < <(find "$REPO_DIR/config" -type f -print0)
+if [[ -d "$REPO_DIR/config" ]]; then
+    while IFS= read -r -d '' f; do
+        rel="${f#"$REPO_DIR/config/"}"
+        deploy "$f" "$XDG_CONFIG_HOME/$rel"
+    done < <(find "$REPO_DIR/config" -type f -print0)
+fi
 
-# --- 4. Optional greeter (greetd + cage) ---
+# --- 4. Keyring PAM + Greeter (greetd + cage + noctalia) ---
 
-if [[ "${GREETER:-0}" == "1" ]]; then
+echo "==> Configuring PAM keyring unlock"
+for pam_file in /etc/pam.d/login /etc/pam.d/greetd; do
+    if [[ -f "$pam_file" ]]; then
+        sudo cp -n "$pam_file" "$pam_file.bak" 2>/dev/null || true
+        grep -q 'pam_gnome_keyring.so' "$pam_file" || \
+            echo 'auth       optional     pam_gnome_keyring.so' | sudo tee -a "$pam_file" >/dev/null
+        grep -q 'pam_gnome_keyring.so.*auto_start' "$pam_file" || \
+            echo 'session    optional     pam_gnome_keyring.so auto_start' | sudo tee -a "$pam_file" >/dev/null
+    fi
+done
+
+if [[ "$GREETER" == "1" ]]; then
     echo "==> Noctalia greeter (greetd + cage)"
     install_pacman greetd cage
     sudo mkdir -p /etc/greetd
-    sudo cp "$REPO_DIR/system/greetd/config.toml" /etc/greetd/config.toml
-    # cage needs GPU access as the greeter user
-    sudo usermod -aG video greeter || true
+    if [[ -f "$REPO_DIR/system/greetd/config.toml" ]]; then
+        sudo cp "$REPO_DIR/system/greetd/config.toml" /etc/greetd/config.toml
+    else
+        sudo tee /etc/greetd/config.toml >/dev/null <<'EOF'
+[terminal]
+vt = 1
+
+[default_session]
+# If cage fails with GPU errors (e.g. in a VM), try:
+#   command = "env WLR_RENDERER=pixman cage -s -- noctalia --greeter"
+command = "cage -s -- noctalia --greeter"
+user = "greeter"
+EOF
+    fi
+    id greeter &>/dev/null && sudo usermod -aG video,render,input greeter 2>/dev/null || true
+    sudo systemctl disable --now sddm gdm lightdm 2>/dev/null || true
     sudo systemctl enable greetd
 else
-    echo "==> Skipping greeter (set GREETER=1 to enable). Log in on a TTY and run 'umbriel'."
+    echo "==> Skipping greeter (GREETER=0). Log in on a TTY and run 'umbriel'."
 fi
 
 # --- 5. Wallpapers ---
@@ -185,8 +216,8 @@ xdg-settings set default-web-browser firefox.desktop 2>/dev/null || true
 
 echo "==> Spotify + Spicetify"
 if install_aur spotify spicetify-cli; then
-    sudo chmod a+wr /opt/spotify
-    sudo chmod -R a+wr /opt/spotify/Apps
+    sudo chmod a+wr /opt/spotify 2>/dev/null || true
+    sudo chmod -R a+wr /opt/spotify/Apps 2>/dev/null || true
 
     mkdir -p "$XDG_CONFIG_HOME/spotify"
     [[ -e "$XDG_CONFIG_HOME/spotify/prefs" ]] || touch "$XDG_CONFIG_HOME/spotify/prefs"
@@ -200,7 +231,6 @@ fi
 # --- 7. GTK / icon defaults + file manager ---
 
 echo "==> GTK / icon theme defaults"
-# These can fail from a TTY with no D-Bus session; if so, run them once after first login.
 gsettings set org.gnome.desktop.interface gtk-theme 'adw-gtk3' \
     || echo "    WARN: gsettings failed. After first login run the gsettings lines in this script."
 gsettings set org.gnome.desktop.interface icon-theme 'Papirus-Dark' || true
@@ -230,7 +260,7 @@ if ! ls /usr/share/wayland-sessions 2>/dev/null | grep -qi umbriel; then
 fi
 
 echo
-echo "==> Installation complete! Reboot, log in on a TTY and run 'umbriel'."
+echo "==> Installation complete! Reboot to log in via the greeter and start Noctalia."
 echo
 echo "Keybinds: Super+Return terminal, Super+E Luciole, Super+B Firefox, Super+C Zed,"
 echo "Super+S Spotify, Super (tap) or Super+Space launcher, Super+O overview,"
