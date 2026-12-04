@@ -8,7 +8,7 @@
 #   REVIEW=1                    let pacman/yay prompt instead of --noconfirm
 #   GPU=amd|nvidia|intel|none   override GPU detection (auto-detected by default)
 #   FORCE_CONFIG=1              back up existing configs (.bak) and overwrite them
-#   GREETER=1                   install and enable greetd + cage Noctalia greeter (default: 1)
+#   GREETER=1                   install and enable greetd + noctalia-greeter (default: 1)
 
 set -euo pipefail
 
@@ -85,7 +85,7 @@ deploy() {
 
 # --- 0. pacman + base ---
 
-echo "==> pacman.conf tweaks (Color, ParallelDownloads, ILoveCandy, multilib for Steam)"
+echo "==> pacman.conf tweaks (Color, ParallelDownloads, ILoveCandy, multilib)"
 sudo sed -i 's/^#Color/Color/; s/^#\?ParallelDownloads = .*/ParallelDownloads = 10/' /etc/pacman.conf
 grep -q '^ILoveCandy' /etc/pacman.conf || sudo sed -i '/^\[options\]/a ILoveCandy' /etc/pacman.conf
 sudo sed -i '/^#\[multilib\]/,/^#Include/ s/^#//' /etc/pacman.conf
@@ -150,7 +150,7 @@ if [[ -d "$REPO_DIR/config" ]]; then
     done < <(find "$REPO_DIR/config" -type f -print0)
 fi
 
-# --- 4. Keyring PAM + Greeter (greetd + cage + noctalia) ---
+# --- 4. Keyring PAM + Greeter (greetd + noctalia-greeter) ---
 
 echo "==> Configuring PAM keyring unlock"
 for pam_file in /etc/pam.d/login /etc/pam.d/greetd; do
@@ -164,8 +164,11 @@ for pam_file in /etc/pam.d/login /etc/pam.d/greetd; do
 done
 
 if [[ "$GREETER" == "1" ]]; then
-    echo "==> Noctalia greeter (greetd + cage)"
-    install_pacman greetd cage
+    echo "==> Noctalia greeter (greetd + noctalia-greeter)"
+    install_pacman greetd noctalia-greeter
+    sudo systemd-tmpfiles --create noctalia-greeter.conf 2>/dev/null || true
+    sudo noctalia-greeter-apply-appearance --setup-system 2>/dev/null || true
+
     sudo mkdir -p /etc/greetd
     if [[ -f "$REPO_DIR/system/greetd/config.toml" ]]; then
         sudo cp "$REPO_DIR/system/greetd/config.toml" /etc/greetd/config.toml
@@ -175,9 +178,7 @@ if [[ "$GREETER" == "1" ]]; then
 vt = 1
 
 [default_session]
-# If cage fails with GPU errors (e.g. in a VM), try:
-#   command = "env WLR_RENDERER=pixman cage -s -- noctalia --greeter"
-command = "cage -s -- noctalia --greeter"
+command = "noctalia-greeter-session"
 user = "greeter"
 EOF
     fi
@@ -261,14 +262,3 @@ fi
 
 echo
 echo "==> Installation complete! Reboot to log in via the greeter and start Noctalia."
-echo
-echo "Keybinds: Super+Return terminal, Super+E Luciole, Super+B Firefox, Super+C Zed,"
-echo "Super+S Spotify, Super (tap) or Super+Space launcher, Super+O overview,"
-echo "Super+H/J/K/L focus, Super+1..9 workspaces, Super+F fullscreen, Super+Q close,"
-echo "Super+Escape power menu, Super+Ctrl+Escape quit session."
-echo "Edit ~/.config/umbriel/config.toml for more ('umbriel msg --help' lists actions)."
-echo
-echo "After first login:"
-echo "  - Noctalia Settings -> Color Scheme -> Templates: toggle on GTK, Qt and Papirus icons"
-echo "  - Noctalia Settings -> Umbriel -> Overview: enable type-to-launch if you want it"
-echo "  - qt6ct: Color Scheme tab -> pick 'noctalia' -> Apply; Icon Theme tab -> Papirus-Dark"
